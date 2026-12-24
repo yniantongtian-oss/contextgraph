@@ -6,6 +6,7 @@ All notable changes will be documented here.
 
 ### Fixed
 
+- Ranked Python snippets include decorators, including stacked and multiline decorators. File and symbol items now report inclusive source lines starting at the first decorator for decorated definitions.
 - Call edges no longer attach every same-named symbol in a file. Bare calls prefer the nested or module-level function, and `self.method()` stays on the enclosing class. Ambiguous names are left unresolved.
 - Context packing no longer repeats a file, class, and method over the same lines, and a short later hit can still use leftover budget under 80 characters.
 - `contextgraph scan` prints parse and load failures, and those messages are included in the statistics JSON.

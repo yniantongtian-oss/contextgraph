@@ -58,6 +58,49 @@ class AuthService:
     assert packed["estimated_tokens"] <= 400
 
 
+def test_pack_preserves_stacked_decorators_and_method_indentation(tmp_path: Path) -> None:
+    method = '''    @(
+        router.get("/用户")
+    )
+    # Keep the wrapper inside the route.
+    @staticmethod
+    async def fetch_user():
+        return "用户"'''
+    graph = _index(tmp_path, f"class API:\n{method}  # outside the AST")
+    node_id = "symbol:code.py::API.fetch_user"
+    assert graph.graph.nodes[node_id]["source"] == method
+
+    packed = graph.pack_context("fetch_user", max_tokens=200)
+    (item,) = packed["items"]
+    assert item["id"] == node_id
+    assert (item["lineno"], item["end_lineno"]) == (2, 8)
+    assert packed["context"] == f"# Method: API.fetch_user (code.py:2)\n{method}"
+    assert packed["estimated_tokens"] <= 200
+
+
+def test_decorated_class_is_searchable_and_charged_to_the_budget(tmp_path: Path) -> None:
+    graph = _index(tmp_path, "# model\n@dataclass(frozen=True)\nclass Product:\n    price: int")
+    result = graph.query_context("Product frozen")
+    assert result["relevant_nodes"] == ["symbol:code.py::Product"]
+    assert result["context"].startswith("# Class: Product (code.py:2)\n@dataclass(frozen=True)")
+
+    packed = graph.pack_context("Product", max_tokens=19)
+    assert packed["items"][0]["truncated"] is True
+    assert "@dataclass" in packed["context"]
+    assert packed["estimated_tokens"] <= 19
+
+
+@pytest.mark.parametrize("ending, last_line", [("", 2), ("\n", 2), ("\n\n", 3)])
+def test_pack_reports_inclusive_file_spans(tmp_path: Path, ending: str, last_line: int) -> None:
+    (tmp_path / "settings.py").write_text(f"# config\nTIMEOUT = 5{ending}", encoding="utf-8")
+    graph = CodeContextGraph()
+    graph.load_project(tmp_path)
+    graph.build_graph()
+    (item,) = graph.pack_context("timeout")["items"]
+    assert item["id"] == "file:settings.py"
+    assert (item["lineno"], item["end_lineno"]) == (1, last_line)
+
+
 def test_pack_skips_oversized_file_when_symbol_fits(tmp_path: Path) -> None:
     padding = "note = 'accounting'\n" * 80
     graph = _index(
