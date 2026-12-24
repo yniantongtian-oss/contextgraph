@@ -102,6 +102,20 @@ def test_pack_stdout_is_json(tmp_path: Path) -> None:
     assert "def hello" in document["context"]
 
 
+def test_pack_stdout_includes_route_and_source_lines(tmp_path: Path) -> None:
+    (tmp_path / "api.py").write_text(
+        '# public routes\n@router.get(\n    "/orders"\n)\ndef list_orders():\n    return []\n',
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["pack", "list_orders", "--project", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    document = json.loads(result.stdout)
+    (item,) = document["items"]
+    assert (item["id"], item["lineno"], item["end_lineno"]) == ("symbol:api.py::list_orders", 2, 6)
+    assert document["context"].count('"/orders"') == 1
+    assert "(api.py:2)\n@router.get(" in document["context"]
+
+
 def test_pack_command_rejects_nonpositive_budget(tmp_path: Path) -> None:
     (tmp_path / "sample.py").write_text("def hello(): return 1\n", encoding="utf-8")
     result = runner.invoke(

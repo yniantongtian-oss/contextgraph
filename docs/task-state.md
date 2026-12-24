@@ -53,3 +53,9 @@ Prepare a reliable public alpha (`0.1.0`) with importable code, enforced CI, acc
 - Classify nested functions correctly and require positive integer file and token limits.
 - Reserve separator characters within the context budget.
 - Retain the 80% coverage requirement and validate the installed distribution.
+
+## December 2026 source spans
+
+- Include Python decorators and their arguments in indexed symbols, ranked snippets and token estimates.
+- Report inclusive file ranges and start decorated definitions at the first decorator.
+- Added regression tests for stacked and parenthesized decorators, Unicode, CLI output, truncation and file endings.

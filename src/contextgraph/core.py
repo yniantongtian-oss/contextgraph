@@ -134,7 +134,8 @@ def _resolve_call_targets(
 
 class _PythonIndexVisitor(ast.NodeVisitor):
     def __init__(self, source: str) -> None:
-        self.source = source
+        # AST columns are UTF-8 byte offsets. Split once per file, preserving indentation.
+        self.lines = source.encode("utf-8").split(b"\n")
         self.scope: list[str] = []
         self.scope_kinds: list[str] = []
         self.callers: list[str] = []
@@ -142,17 +143,27 @@ class _PythonIndexVisitor(ast.NodeVisitor):
         self.imports: set[str] = set()
         self.calls: list[tuple[str | None, str, str]] = []
 
-    def _visit_symbol(self, node: ast.AST, name: str, kind: str) -> None:
+    def _visit_symbol(
+        self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef, name: str, kind: str
+    ) -> None:
         qualname = ".".join([*self.scope, name])
-        source_segment = ast.get_source_segment(self.source, node) or ""
+        start = node.lineno
+        if node.decorator_list:
+            # In a parenthesized decorator the expression may start below the @.
+            start = node.decorator_list[0].lineno
+            while start > 1 and not self.lines[start - 1].lstrip().startswith(b"@"):
+                start -= 1
+        end = node.end_lineno or node.lineno
+        lines = self.lines[start - 1 : end]
+        lines[-1] = lines[-1][: node.end_col_offset]
         self.symbols.append(
             {
                 "name": name,
                 "qualname": qualname,
                 "kind": kind,
-                "lineno": getattr(node, "lineno", 1),
-                "end_lineno": getattr(node, "end_lineno", getattr(node, "lineno", 1)),
-                "source": source_segment,
+                "lineno": start,
+                "end_lineno": end,
+                "source": b"\n".join(lines).decode("utf-8"),
             }
         )
         self.scope.append(name)
@@ -317,33 +328,36 @@ class CodeContextGraph:
         self.embeddings.clear()
         self.parse_errors.clear()
 
-        visitors: dict[str, _PythonIndexVisitor] = {}
+        calls_by_file: dict[str, list[tuple[str | None, str, str]]] = {}
         simple_name_index: dict[str, list[str]] = defaultdict(list)
         local_name_index: dict[tuple[str, str], list[str]] = defaultdict(list)
 
         for relative_path, metadata in self.files.items():
             file_node = self._file_node(relative_path)
+            source = metadata["content"]
             self.graph.add_node(
                 file_node,
                 type="file",
                 name=metadata["name"],
                 path=relative_path,
                 language=metadata["language"],
-                source=metadata["content"],
+                source=source,
+                lineno=1,
+                end_lineno=max(1, source.count("\n") + int(not source.endswith("\n"))),
             )
 
             if metadata["language"] != "python":
                 continue
 
             try:
-                tree = ast.parse(metadata["content"], filename=relative_path)
+                tree = ast.parse(source, filename=relative_path)
             except SyntaxError as exc:
                 self.parse_errors.append(f"{relative_path}:{exc.lineno or 1}: {exc.msg}")
                 continue
 
-            visitor = _PythonIndexVisitor(metadata["content"])
+            visitor = _PythonIndexVisitor(source)
             visitor.visit(tree)
-            visitors[relative_path] = visitor
+            calls_by_file[relative_path] = visitor.calls
 
             for symbol in visitor.symbols:
                 symbol_node = self._symbol_node(relative_path, symbol["qualname"])
@@ -367,9 +381,9 @@ class CodeContextGraph:
                 self.graph.add_node(module_node, type="module", name=module)
                 self.graph.add_edge(file_node, module_node, relation="imports")
 
-        for relative_path, visitor in visitors.items():
+        for relative_path, calls in calls_by_file.items():
             file_node = self._file_node(relative_path)
-            for caller_qualname, called_name, kind in visitor.calls:
+            for caller_qualname, called_name, kind in calls:
                 caller_node = (
                     self._symbol_node(relative_path, caller_qualname)
                     if caller_qualname
@@ -492,7 +506,7 @@ class CodeContextGraph:
         data = self.graph.nodes[node_id]
         node_type = str(data.get("type", "node"))
         path = data.get("path")
-        source = str(data.get("source", "")).strip()
+        source = str(data.get("source", "")).rstrip()
         if node_type == "file":
             header = f"# File: {path}\n"
         else:
@@ -505,10 +519,6 @@ class CodeContextGraph:
         path = data.get("path")
         if not path:
             return None
-        if data.get("type") == "file":
-            source = str(data.get("source", ""))
-            end = source.count("\n") + 1 if source else 1
-            return str(path), 1, max(end, 1)
         start = int(data.get("lineno") or 1)
         end = int(data.get("end_lineno") or start)
         return str(path), start, max(end, start)

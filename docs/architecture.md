@@ -44,6 +44,8 @@ Equal scores prefer a symbol over its file, then the repository-relative node id
 
 ## Context packing
 
+Each item's `lineno` and `end_lineno` give the full, one-based, inclusive range in the source file, even when the budget truncates the displayed text. A decorated Python symbol begins at its first `@`, so route paths and other decorator arguments participate in retrieval. A file starts at line 1. Its final newline adds no extra line.
+
 `pack_context` fills the budget in rank order. A chosen node suppresses any later candidate whose line span contains it or sits inside it, so a file, class, and method are not copied over one another. A container that does not fit is skipped when a stricter hit inside it is still available; otherwise it is truncated and marked. Blocks that fit in the remaining characters are kept even when that remainder is small. Separator characters between blocks count toward the budget. The published token estimate is `ceil(len(context) / 4)` for the packed text only.
 
 ## Known limitations
